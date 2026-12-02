@@ -28,7 +28,8 @@ use libbpf_rs::{
     btf::{
         BtfType, HasSize, ReferencesType,
         types::{
-            Composite, Enum, Enum64, Func, FuncProto, Int, IntEncoding, MemberAttr, Ptr, Struct,
+            Array, Composite, Enum, Enum64, Func, FuncProto, Int, IntEncoding, MemberAttr, Ptr,
+            Struct,
         },
     },
 };
@@ -74,6 +75,41 @@ pub struct OpStats {
     pub misses: u64,
 }
 
+/// The running kernel's release string, what uname -r prints.
+fn kernel_release() -> String {
+    let mut uts: libc::utsname = unsafe { std::mem::zeroed() };
+    if unsafe { libc::uname(&mut uts) } != 0 {
+        return "unknown".to_string();
+    }
+    unsafe { std::ffi::CStr::from_ptr(uts.release.as_ptr()) }
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// Does kernel BTF have the cid form of sched_ext? sched_ext_ops_cid and
+/// scx_bpf_cid_topo() stand for it: the other cid kfuncs are not looked
+/// up. Linux 7.2 is the first release that has it.
+fn has_cid_form(btf: &Btf<'_>) -> bool {
+    btf.type_by_name::<Struct<'_>>("sched_ext_ops_cid")
+        .is_some()
+        && btf.type_by_name::<Func<'_>>("scx_bpf_cid_topo").is_some()
+}
+
+/// Refuse a kernel without the cid form of sched_ext, the only one the
+/// Rust BPF schedulers are written in, and say which kernel has it:
+/// what is read off kernel BTF from here on would only report the first
+/// type it does not find.
+fn require_cid_form(name: &str) -> Result<()> {
+    let btf = Btf::from_vmlinux().context("read running kernel BTF")?;
+    ensure!(
+        has_cid_form(&btf),
+        "{name} requires Linux 7.2 or newer with the sched_ext cid interface \
+         (sched_ext_ops_cid): the running kernel {} does not have it",
+        kernel_release()
+    );
+    Ok(())
+}
+
 /// The struct_ops map of the BPF object whose cgroup callbacks have the
 /// names the running kernel gives them: cpuctl_*, or cgroup_* on a kernel
 /// from before the cid form renamed them. None for a kernel built without
@@ -115,6 +151,83 @@ pub fn ops_member(
         .size();
     let start = offset as usize;
     Ok(start..start + size)
+}
+
+/// The byte range of the byte array `name` of the BPF object's struct_ops
+/// type `ops`, read off its BTF.
+fn ops_bytes_member(
+    object_name: &str,
+    object: &[u8],
+    ops: &str,
+    name: &str,
+) -> Result<std::ops::Range<usize>> {
+    let btf = Btf::from_raw(object_name, object)?.context("read BPF object BTF")?;
+    let local = btf
+        .type_by_name::<Struct<'_>>(ops)
+        .with_context(|| format!("find the BPF object's {ops}"))?;
+    let (field, offset) = member(&btf, local, name)?;
+    let array =
+        Array::try_from(field).map_err(|_| anyhow::anyhow!("{ops}.{name} is not an array"))?;
+    let element = Int::try_from(array.contained_type().skip_mods_and_typedefs())
+        .map_err(|_| anyhow::anyhow!("{ops}.{name} is not an array of bytes"))?;
+    ensure!(element.size() == 1, "{ops}.{name} is not an array of bytes");
+    let start = offset as usize;
+    Ok(start..start + array.capacity())
+}
+
+/// Append `suffix` to the NUL-terminated name in `field`, as much of it as
+/// fits with the terminating NUL. scx_utils' scx_ops_open!() does the same
+/// for the C schedulers.
+fn append_to_name(field: &mut [u8], suffix: &[u8]) {
+    let Some(last) = field.len().checked_sub(1) else {
+        return;
+    };
+    let end = field
+        .iter()
+        .position(|&byte| byte == 0)
+        .unwrap_or(last)
+        .min(last);
+    let take = suffix.len().min(last - end);
+    field[end..end + take].copy_from_slice(&suffix[..take]);
+    field[end + take] = 0;
+}
+
+/// The length of sched_ext_ops.name, SCX_OPS_NAME_LEN.
+const OPS_NAME_LEN: usize = 128;
+
+/// Append the scheduler's version to the ops name in the struct_ops map
+/// `ops`, so that /sys/kernel/sched_ext/root/ops and the tools reading it
+/// show it, as for the C schedulers: `reevdf_1.1.4_x86_64_unknown_linux_gnu`.
+fn set_ops_version(
+    name: &str,
+    open: &mut OpenObject,
+    object: &[u8],
+    ops: &str,
+    version: &str,
+) -> Result<()> {
+    if version.is_empty() {
+        return Ok(());
+    }
+    let range = ops_bytes_member(name, object, ops_type(ops), "name")?;
+    ensure!(
+        range.len() == OPS_NAME_LEN,
+        "{}.name is {} bytes, not SCX_OPS_NAME_LEN ({OPS_NAME_LEN})",
+        ops_type(ops),
+        range.len()
+    );
+    let mut map = open
+        .maps_mut()
+        .find(|map| map.name() == OsStr::new(ops))
+        .context("find the struct_ops map")?;
+    let field = map
+        .initial_value_mut()
+        .and_then(|data| data.get_mut(range))
+        .context("name beyond the struct_ops map")?;
+    append_to_name(
+        field,
+        scx_utils::build_id::ops_version_suffix(version).as_bytes(),
+    );
+    Ok(())
 }
 
 /// The byte ranges, in the BPF object's struct_ops type `ops`, of the
@@ -460,6 +573,9 @@ pub fn configuration(dump_len: u32, runtime_options: u64) -> Result<[u64; config
     values[config::DUMP_AT_NS] = member(&btf, dump, "at_ns")?.1;
     values[config::RUNNABLE_AT] = entity_offset + member(&btf, entity, "runnable_at")?.1;
     values[config::PID] = member(&btf, task, "pid")?.1;
+    let (se, se_offset) = member(&btf, task, "se")?;
+    let se = Struct::try_from(se).map_err(|_| anyhow::anyhow!("task_struct.se is not a struct"))?;
+    values[config::SUM_EXEC_RUNTIME] = se_offset + member(&btf, se, "sum_exec_runtime")?.1;
     // The enqueue flags and re-enqueue reasons that say whether
     // ops.select_cid() placed a task and why the kernel handed one back,
     // and the lazy preemption flag, 0 where the kernel has none.
@@ -748,6 +864,10 @@ pub fn set_config(open: &mut OpenObject, config: &[u64]) -> Result<()> {
 
 /// Attach the scheduler through its struct_ops map `ops`.
 pub fn attach(object: &mut Object, ops: &str) -> Result<Link> {
+    ensure!(
+        !compat::is_sched_ext_enabled().unwrap_or(false),
+        "another sched_ext scheduler is already running"
+    );
     object
         .maps_mut()
         .find(|map| map.name() == OsStr::new(ops))
@@ -1407,13 +1527,7 @@ impl Attached<'_> {
 
     /// The running kernel's release string, what uname -r prints.
     pub fn kernel_release(&self) -> String {
-        let mut uts: libc::utsname = unsafe { std::mem::zeroed() };
-        if unsafe { libc::uname(&mut uts) } != 0 {
-            return "unknown".to_string();
-        }
-        unsafe { std::ffi::CStr::from_ptr(uts.release.as_ptr()) }
-            .to_string_lossy()
-            .into_owned()
+        kernel_release()
     }
 
     /// The tick period in nanoseconds, TICK_NSEC.
@@ -1516,6 +1630,7 @@ pub fn run<S: Scheduler>(
     matches: &clap::ArgMatches,
     scheduler: &S,
 ) -> Result<()> {
+    require_cid_form(name)?;
     let bytes = if sized_topology()? { sized } else { legacy };
     let mut open = open(name, bytes, &options.libbpf, options.verbose)?;
     let dump_len = match options.exit_dump_len {
@@ -1534,6 +1649,10 @@ pub fn run<S: Scheduler>(
         None
     };
     let ops = select_ops(name, &mut open, bytes, cgroup, dump_len)?;
+    // Only what is shown: a name without the version must not stop the load.
+    if let Err(error) = set_ops_version(name, &mut open, bytes, ops, options.version) {
+        warn!("ops name left without the version: {error:#}");
+    }
     if options.timeout_ms != 0 {
         set_ops_timeout(name, &mut open, bytes, ops, options.timeout_ms)?;
     }
