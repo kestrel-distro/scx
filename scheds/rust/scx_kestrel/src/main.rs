@@ -3151,7 +3151,7 @@ impl<'a> Scheduler<'a> {
                 .topo
                 .nodes
                 .values()
-                .find(|n| n.id == netdev.node())
+                .find(|n| Some(n.id) == netdev.node())
                 .ok_or_else(|| anyhow!("Failed to get netdev node"))?;
             let node_cpus = node.span.clone();
             for (irq, irqmask) in netdev.irqs.iter_mut() {
