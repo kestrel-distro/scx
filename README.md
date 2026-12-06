@@ -8,11 +8,14 @@ hint exposed by `linux-kestrel`:
   `scx_bpf_task_hint()` in sched_ext; `scx_kestrel` reads it per task;
 - the layer set is baked to `kestrel-layers.json` and passed with
   `scx_kestrel -f` by `scx_loader` (see `kestrel-distro/scx-loader`);
-- the packaged binary is `scx-kestrel` (`packaging/arch`), served from the
+- the packaged binary is `scx-kestrel` 1.1.4 (`packaging/arch`), served from the
   Kestrel `[kestrel]` repository;
+- `scx_kestrel` is the session default: `/etc/scx_loader/config.toml` in the
+  payload sets `default_sched = "scx_kestrel"` and passes the baked layer set for
+  every mode (`auto`, `gaming`, `lowlatency`, `powersave`, `server`);
 - `bench/` in `kestrel-distro/kernel` and `kestrel-bench` in the payload run the
-  `scx_bpfland` vs `scx_kestrel` A/B. `scx_bpfland` stays the session default
-  until a repeatable win.
+  `scx_bpfland` vs `scx_kestrel` A/B, so the default keeps having to earn its
+  place; `scx_bpfland` stays installed as the fallback.
 
 Upstream `sched-ext/scx` content follows.
 
