@@ -260,6 +260,7 @@ struct task_ctx {
 	u32	queued_load_snapshot_cpu; /* task_load_metric() value snapshotted at enqueue time for the per-CPU counter */
 	u64	queued_svc_snapshot;	/* avg_runtime_invr snapshotted at enqueue time for the per-cpdom counter */
 	u64	queued_svc_snapshot_cpu; /* avg_runtime_invr snapshotted at enqueue time for the per-CPU counter */
+	u64	last_enqueue_clk;	/* time when last enqueued to a DSQ */
 	pid_t	pid;			/* pid for this task */
 	pid_t	waker_pid;		/* last waker's PID */
 
@@ -446,6 +447,7 @@ struct cpu_ctx {
 	volatile u32	max_perf_cri;	/* maximum performance criticality */
 	volatile u32	nr_sched;	/* number of schedules */
 	volatile u32	nr_preempt;
+	u32		nr_switch_ins;	/* switch-ins toward the next clock update */
 
 	/*
 	 * Per-CPU task_ctx lookup cache. Local-only writes/reads, never
@@ -680,7 +682,6 @@ extern const volatile u8	no_ovrflw_extend;
 
 extern volatile bool		reinit_cpumask_for_performance;
 extern volatile bool		no_preemption;
-extern volatile bool		no_core_compaction;
 extern volatile bool		ovrflw_counted_active;
 extern volatile bool		no_freq_scaling;
 
@@ -693,6 +694,7 @@ bool is_lock_holder_running(struct cpu_ctx *cpuc);
 bool have_scheduled(task_ctx *taskc);
 bool have_pending_tasks(struct cpu_ctx *cpuc);
 bool can_boost_slice(void);
+bool boost_delays_waiter(struct cpu_ctx *cpuc, u64 now);
 bool is_lat_cri(task_ctx *taskc);
 u16 get_nice_prio(struct task_struct *p);
 u32 cpu_to_dsq(u32 cpu);
@@ -1033,5 +1035,6 @@ bool consume_task(u64 cpdom_id);
 
 extern u64 cur_logical_clk;
 u64 calc_when_to_run(struct task_struct *p, task_ctx *taskc);
+void advance_cur_logical_clk(struct task_struct *p, struct cpu_ctx *cpuc);
 
 #endif /* __LAVD_H */
