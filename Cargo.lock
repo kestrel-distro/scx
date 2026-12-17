@@ -4247,16 +4247,39 @@ checksum = "6aa2c4e539b869820a2b82e1aef6ff40aa85e65decdd5185e83fb4b1249cd00f"
 
 [[package]]
 name = "nvml-wrapper"
+version = "0.12.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f049ae562349fefb8e837eb15443da1e7c6dcbd8a11f52a228f92220c2e5c85e"
+dependencies = [
+ "bitflags 2.13.2",
+ "libloading",
+ "nvml-wrapper-sys 0.9.1",
+ "static_assertions",
+ "thiserror 1.0.69",
+ "wrapcenum-derive",
+]
+
+[[package]]
+name = "nvml-wrapper"
 version = "0.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d164abbde0b3c03edb9edb9cb8d31a7f5b79015c692b7c771f6e0840e9106b9f"
 dependencies = [
  "bitflags 2.13.2",
  "libloading",
- "nvml-wrapper-sys",
+ "nvml-wrapper-sys 0.10.0",
  "static_assertions",
  "thiserror 1.0.69",
  "wrapcenum-derive",
+]
+
+[[package]]
+name = "nvml-wrapper-sys"
+version = "0.9.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6b4d594420fcda43b1c2c4bd44d48974aa3c7a9ab2cbf10dc18e35265767bf0b"
+dependencies = [
+ "libloading",
 ]
 
 [[package]]
@@ -5615,7 +5638,7 @@ dependencies = [
  "ctrlc",
  "libbpf-rs 0.27.2",
  "log",
- "nvml-wrapper",
+ "nvml-wrapper 0.13.0",
  "scx_cargo",
  "scx_stats",
  "scx_stats_derive",
@@ -5681,7 +5704,7 @@ dependencies = [
  "libbpf-rs 0.27.2",
  "libc",
  "nix 0.31.4",
- "nvml-wrapper",
+ "nvml-wrapper 0.12.1",
  "once_cell",
  "plain",
  "regex",
@@ -5696,7 +5719,7 @@ dependencies = [
  "sysinfo",
  "tracing",
  "tracing-subscriber",
- "walkdir",
+ "walkdir 2.5.1",
 ]
 
 [[package]]
@@ -5741,7 +5764,7 @@ dependencies = [
  "libbpf-rs 0.27.2",
  "libc",
  "nix 0.32.0",
- "nvml-wrapper",
+ "nvml-wrapper 0.13.0",
  "once_cell",
  "plain",
  "regex",
@@ -6068,8 +6091,8 @@ dependencies = [
  "log",
  "nix 0.32.0",
  "num",
- "nvml-wrapper",
- "nvml-wrapper-sys",
+ "nvml-wrapper 0.13.0",
+ "nvml-wrapper-sys 0.10.0",
  "paste",
  "ruzstd",
  "scx_cargo",
